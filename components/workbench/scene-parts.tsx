@@ -480,30 +480,6 @@ export function WiresLayer() {
 /* ------------------------------------------------------------------------- */
 
 
-/** Device identity above each board, so the three assemblies are never confused. */
-const BOARD_LABELS: Record<number, { label: string; color: string }> = {
-  1: { label: "DEVICE 1 — RF TRANSMITTER", color: "#6d28d9" },
-  2: { label: "DEVICE 2 — BACKSCATTER TAG", color: "#0d9488" },
-  3: { label: "DEVICE 3 — RF RECEIVER", color: "#15803d" },
-};
-
-function BoardLabel({ board }: { board: PlacedBreadboard }) {
-  const info = BOARD_LABELS[board.device];
-  return (
-    <Html position={[0, 1.05, 0]} center distanceFactor={22} style={{ pointerEvents: "none" }}>
-      <div
-        className="whitespace-nowrap rounded-full border bg-white/90 px-2.5 py-[3px] text-[9px] font-semibold tracking-[0.14em] shadow"
-        style={{
-          borderColor: info ? `${info.color}66` : "#94a3b8",
-          color: info?.color ?? "#475569",
-        }}
-      >
-        {info?.label ?? board.name}
-      </div>
-    </Html>
-  );
-}
-
 export function BreadboardsLayer({
   dragRef,
 }: {
@@ -666,7 +642,6 @@ export function BreadboardsLayer({
           .map((key) => key.slice(board.id.length + 1));
         return (
           <group key={board.id} position={board.position} rotation={[0, board.rotation, 0]}>
-            <BoardLabel board={board} />
             <group
               onPointerDown={(event) => {
                 event.stopPropagation();
