@@ -14,6 +14,8 @@ import {
   Zap,
 } from "lucide-react";
 import { HeroScene } from "@/components/home/HeroScene";
+import { COMPONENT_COUNT } from "@/lib/component-registry";
+import { ALL_PROJECTS } from "@/lib/examples";
 
 const DEVICES = [
   {
@@ -106,8 +108,8 @@ export default function HomePage() {
             </div>
             <dl className="mt-8 grid max-w-lg grid-cols-3 gap-3">
               {[
-                { label: "Components", value: "46" },
-                { label: "Example projects", value: "4" },
+                { label: "Components", value: String(COMPONENT_COUNT) },
+                { label: "Example projects", value: String(ALL_PROJECTS.length) },
                 { label: "Device model", value: "3-chain" },
               ].map((stat) => (
                 <div key={stat.label} className="rounded border border-line bg-panel/60 px-3 py-2">
@@ -200,7 +202,7 @@ export default function HomePage() {
             </p>
             <div className="mt-4 flex flex-wrap gap-2 text-[11px] text-muted">
               <span className="chip"><ShieldCheck size={11} /> Circuit validation</span>
-              <span className="chip"><Boxes size={11} /> 46 components</span>
+              <span className="chip"><Boxes size={11} /> {COMPONENT_COUNT} components</span>
               <span className="chip"><Radio size={11} /> Friis link budget</span>
               <span className="chip"><Zap size={11} /> RF harvesting model</span>
             </div>
