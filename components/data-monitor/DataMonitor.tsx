@@ -5,9 +5,10 @@ import { Pause, Play, RotateCcw } from "lucide-react";
 import { useSimulation } from "@/lib/simulation-context";
 import { useWorkspace } from "@/lib/simulator-store";
 import { formatDbm } from "@/lib/calculations/rf";
+import { rxStatus } from "@/simulation/engine";
 
 export function DataMonitor() {
-  const { sim, plant, budget, start, pause, reset } = useSimulation();
+  const { sim, plant, budget, start, pause, reset, ready } = useSimulation();
   const { state, dispatch } = useWorkspace();
 
   const controller =
@@ -39,17 +40,12 @@ export function DataMonitor() {
   const received = sim.received.padEnd(sequence.length, "·").slice(0, sequence.length);
   const position = Math.min(sim.bitIndex, sequence.length);
 
-  const status = !plant.receiver.present
-    ? { label: "No receiver in Device 3", tone: "warn" as const }
-    : !plant.txEnabled
-      ? { label: "Carrier disabled", tone: "warn" as const }
-      : sim.totalBits === 0
-        ? { label: "Waiting for run", tone: "muted" as const }
-        : !sim.tagActive
-          ? { label: "Tag browned out — no modulation", tone: "err" as const }
-          : sim.errorBits === 0
-            ? { label: "Successful decoding", tone: "ok" as const }
-            : { label: `${sim.errorBits} bit error(s) so far`, tone: "err" as const };
+  // The panel shows what the engine reports, not a guess from the bit counters.
+  const rx = rxStatus(sim, plant);
+  const status =
+    sim.status === "idle" && sim.rxState === "INITIALISING"
+      ? { label: "RECEIVER WAITING", tone: "muted" as const }
+      : { label: rx.label, tone: rx.tone };
 
   const statusColor =
     status.tone === "ok"
@@ -90,7 +86,12 @@ export function DataMonitor() {
           <input type="checkbox" checked={plant.repeat} onChange={toggleRepeat} className="accent-[#22d3ee]" />
         </label>
         <div className="flex gap-1">
-          <button className="btn btn-primary flex-1" onClick={start} disabled={sim.status === "running"}>
+          <button
+            className="btn btn-primary flex-1"
+            onClick={start}
+            disabled={sim.status === "running" || !ready}
+            title={ready ? undefined : "Fix the validation problems before a run"}
+          >
             <Play size={12} /> Start
           </button>
           <button className="btn flex-1" onClick={pause} disabled={sim.status !== "running"}>
@@ -122,7 +123,10 @@ export function DataMonitor() {
           color="text-ok"
           showErrors
         />
-        <div className={`rounded border px-2.5 py-2 text-[11.5px] ${statusColor}`}>{status.label}</div>
+        <div className={`rounded border px-2.5 py-2 text-[11.5px] ${statusColor}`}>
+          <div className="font-medium">{status.label}</div>
+          <div className="mt-0.5 text-[10px] text-muted">{rx.detail}</div>
+        </div>
 
         <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[10.5px] sm:grid-cols-4">
           <Stat label="Current bit" value={sim.currentBit} />

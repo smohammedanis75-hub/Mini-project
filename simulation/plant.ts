@@ -107,7 +107,29 @@ export function derivePlant(
 
   const freqMHz = tx ? num(tx, "frequencyMHz", settings.frequencyMHz) : settings.frequencyMHz;
   const powerDbm = tx ? num(tx, "powerDbm", settings.txPowerDbm) : settings.txPowerDbm;
-  const txEnabled = tx ? tx.props.enabled !== false : false;
+
+  // A transmitter radiates only when it is enabled, its supply really reaches
+  // VCC, its ground is connected and the antenna sits on RF OUT.
+  const supply1 = components.find(
+    (c) => c.device === 1 && ["battery", "dc-source"].includes(c.specId),
+  );
+  const ground1 = components.find((c) => c.device === 1 && c.specId === "ground");
+  const txPowered = Boolean(
+    tx &&
+      supply1 &&
+      num(supply1, "voltage", 0) > 0 &&
+      linked(supply1, "POS", tx, "VCC") &&
+      ground1 &&
+      linked(tx, "GND", ground1, "GND"),
+  );
+  const txAntenna = Boolean(ant(1) && linked(tx, "RF_OUT", ant(1), "RF"));
+  const txEnabled = Boolean(tx && tx.props.enabled !== false && txPowered && txAntenna);
+  if (tx && !txPowered) {
+    issues.push("Device 1 does not power the transmitter: check the supply, switch, regulator and ground.");
+  }
+  if (tx && !txAntenna) {
+    issues.push("The transmit antenna is not connected to RF OUT, so no carrier leaves Device 1.");
+  }
   const advancedMode = tx?.props.mode === "lora" || tx?.specId === "lora-transmitter";
   if (advancedMode) {
     issues.push("LoRa backscatter mode is experimental; the decoder still uses the OOK model.");
@@ -226,7 +248,7 @@ export function derivePlant(
   }
 
   if (!tx) issues.push("No RF source found. Device 1 needs an RF carrier transmitter.");
-  if (tx && !txEnabled) issues.push("The transmitter is disabled in its properties.");
+  if (tx && tx.props.enabled === false) issues.push("The transmitter is disabled in its properties.");
   if (settings.obstacleEnabled) {
     issues.push(`Obstacle model active: ${settings.obstacleAttenuationDb} dB additional loss on every path.`);
   }

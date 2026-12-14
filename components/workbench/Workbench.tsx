@@ -7,7 +7,7 @@ import { X } from "lucide-react";
 import * as THREE from "three";
 import { useWorkspace } from "@/lib/simulator-store";
 import { getSpec } from "@/lib/component-registry";
-import { BUILT_IN_PROJECTS } from "@/lib/examples";
+import { ALL_PROJECTS } from "@/lib/examples";
 import { ComponentModel } from "./models";
 import { BreadboardsLayer, ComponentsLayer, RFVisualization, WiresLayer } from "./scene-parts";
 import { createBreadboard } from "@/lib/breadboard/create";
@@ -16,10 +16,12 @@ const SNAP = 0.5;
 const snap = (v: number) => Math.round(v / SNAP) * SNAP;
 
 const ZONES = [
-  { id: 1, x: -9, label: "DEVICE 1", sub: "RF CARRIER TRANSMITTER", color: "#6d28d9" },
+  { id: 1, x: -9.6, label: "DEVICE 1", sub: "RF TRANSMITTER", color: "#6d28d9" },
   { id: 2, x: 0, label: "DEVICE 2", sub: "BACKSCATTER TAG", color: "#0d9488" },
-  { id: 3, x: 9, label: "DEVICE 3", sub: "RECEIVER", color: "#15803d" },
-];
+  { id: 3, x: 9.6, label: "DEVICE 3", sub: "RF RECEIVER", color: "#15803d" },
+] as const;
+
+export const DEVICE_ZONES = ZONES;
 
 /* Light engineering environment: white bench, soft shadows, light grid. */
 const SCENE_BG = "#eef1f7";
@@ -124,10 +126,16 @@ function Table() {
     event.stopPropagation();
     if (state.pendingSpecId) {
       const position: [number, number, number] = [snap(event.point.x), 0, snap(event.point.z)];
-      const device: 1 | 2 | 3 = position[0] < -4.5 ? 1 : position[0] < 4.5 ? 2 : 3;
+      // A focused device owns every new part, so assemblies never mix by accident.
+      const zone = position[0] < -4.8 ? 1 : position[0] < 4.8 ? 2 : 3;
+      const device: 1 | 2 | 3 = state.focusDevice || zone;
       addComponentFromSpec(state.pendingSpecId, position, device);
       const spec = getSpec(state.pendingSpecId);
-      toast(`${spec?.name ?? "Component"} placed in Device ${device}.`);
+      toast(
+        `${spec?.name ?? "Component"} placed in Device ${device}${
+          state.focusDevice ? " (focused device)" : ""
+        }.`,
+      );
       return;
     }
     dispatch({ type: "select", selection: null });
@@ -165,13 +173,21 @@ function DeviceZones() {
   // assignment, so the ground markings would only add noise.
   const used = state.workspace.components.some((component) => component.device > 0);
   if (!used) return null;
+  const focused = state.focusDevice;
   return (
     <group>
-      {ZONES.map((zone) => (
+      {ZONES.map((zone) => {
+        const dim = focused > 0 && focused !== zone.id;
+        return (
         <group key={zone.id}>
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[zone.x, 0.004, 0]}>
             <planeGeometry args={[8, 6]} />
-            <meshBasicMaterial color={zone.color} transparent opacity={0.05} depthWrite={false} />
+            <meshBasicMaterial
+              color={zone.color}
+              transparent
+              opacity={dim ? 0.015 : focused === zone.id ? 0.09 : 0.05}
+              depthWrite={false}
+            />
           </mesh>
           <Line
             points={[
@@ -184,23 +200,24 @@ function DeviceZones() {
             color={zone.color}
             lineWidth={1}
             transparent
-            opacity={0.4}
+            opacity={dim ? 0.15 : 0.45}
           />
           <Text
             position={[zone.x, 0.05, -3.35]}
             anchorX="center"
             anchorY="middle"
             textAlign="center"
-            fontSize={0.16}
+            fontSize={0.18}
             lineHeight={1.55}
             color={zone.color}
-            fillOpacity={0.75}
+            fillOpacity={dim ? 0.35 : 0.85}
             material-toneMapped={false}
           >
-            {`${zone.label}\n${zone.sub}`}
+            {`${zone.label} — ${zone.sub}`}
           </Text>
         </group>
-      ))}
+        );
+      })}
     </group>
   );
 }
@@ -290,8 +307,13 @@ function SceneControls() {
   useEffect(() => {
     if (!controls) return;
     const command = state.camera;
-    const components = state.workspace.components;
-    const boards = state.workspace.breadboards ?? [];
+    const focus = state.focusDevice;
+    const components = focus
+      ? state.workspace.components.filter((c) => c.device === focus)
+      : state.workspace.components;
+    const allBoards = state.workspace.breadboards ?? [];
+    const boards = focus ? allBoards.filter((b) => b.device === focus || b.device === 0) : allBoards;
+    const zone = ZONES.find((z) => z.id === focus);
     const xs = [
       ...components.map((c) => c.position[0]),
       ...boards.flatMap((b) => [b.position[0] - 3.4, b.position[0] + 3.4]),
@@ -300,8 +322,8 @@ function SceneControls() {
       ...components.map((c) => c.position[2]),
       ...boards.flatMap((b) => [b.position[2] - 1.2, b.position[2] + 1.2]),
     ];
-    const minX = xs.length ? Math.min(...xs) : -6;
-    const maxX = xs.length ? Math.max(...xs) : 6;
+    const minX = xs.length ? Math.min(...xs) : zone ? zone.x - 4 : -6;
+    const maxX = xs.length ? Math.max(...xs) : zone ? zone.x + 4 : 6;
     const minZ = zs.length ? Math.min(...zs) : -4;
     const maxZ = zs.length ? Math.max(...zs) : 4;
     const cx = (minX + maxX) / 2;
@@ -312,8 +334,12 @@ function SceneControls() {
     const span = Math.max(maxX - minX, hasBoard ? 6.4 : 8, (maxZ - minZ) * 1.5);
     const target = controls.target;
 
-    if (command.type === "fit") {
-      const distance = Math.max(hasBoard ? 7.6 : 10, span * (hasBoard ? 0.98 : 1.15));
+    if (command.type === "fit" || command.type === "focus") {
+      const tight = hasBoard ? 7.6 : 10;
+      const distance =
+        command.type === "focus" && focus
+          ? Math.max(6.2, span * 1.05)
+          : Math.max(tight, span * (hasBoard ? 0.98 : 1.15));
       camera.position.set(cx + distance * 0.16, distance * 0.6, cz + distance * 0.74);
       target.set(cx, 0.35, cz);
     } else if (command.type === "top") {
@@ -448,7 +474,7 @@ function EmptyState() {
             <button
               className="btn text-[11px]"
               onClick={() => {
-                const project = BUILT_IN_PROJECTS.find((p) => p.featured) ?? BUILT_IN_PROJECTS[0];
+                const project = ALL_PROJECTS.find((p) => p.featured) ?? ALL_PROJECTS[0];
                 dispatch({ type: "load", project });
               }}
             >

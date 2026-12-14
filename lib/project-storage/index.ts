@@ -17,9 +17,12 @@ export function loadSavedProjects(): Project[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((p) => p && typeof p.id === "string" && Array.isArray(p.components))
-      // Version 1 projects had no breadboards. Give them an empty list so the
-      // workspace shapes match without touching the saved circuit.
-      .map((p) => ({ ...p, breadboards: p.breadboards ?? [] }));
+      // Version 1 projects had no breadboards; version 2 boards had no device.
+      // Both migrate to a free board (device 0) without touching the circuit.
+      .map((p) => ({
+        ...p,
+        breadboards: (p.breadboards ?? []).map((board) => ({ ...board, device: board.device ?? 0 })),
+      }));
   } catch {
     return [];
   }

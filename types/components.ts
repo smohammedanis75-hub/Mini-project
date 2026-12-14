@@ -114,6 +114,11 @@ export interface PlacedBreadboard {
   rotation: number;
   /** true = each power rail is split into two nodes at the centre. */
   splitRails: boolean;
+  /**
+   * The device this board belongs to: 0 = no device (a free board),
+   * 1 = RF transmitter, 2 = backscatter tag, 3 = receiver.
+   */
+  device: 0 | 1 | 2 | 3;
 }
 
 export interface PinRef {
@@ -131,7 +136,17 @@ export interface Wire {
 }
 
 export interface CameraCommand {
-  type: "zoom-in" | "zoom-out" | "fit" | "top" | "perspective" | "front" | "side" | "iso";
+  type:
+    | "zoom-in"
+    | "zoom-out"
+    | "fit"
+    | "top"
+    | "perspective"
+    | "front"
+    | "side"
+    | "iso"
+    /** Frame the selected device, or all three boards. */
+    | "focus";
   nonce: number;
 }
 
@@ -186,6 +201,8 @@ export interface ValidationCheck {
   detail?: string;
   /** A warning is shown but does not block the simulation. */
   severity?: "error" | "warn";
+  /** A wrong connection (short, crossed polarity), not only a missing part. */
+  fault?: boolean;
 }
 
 export interface ValidationGroup {
@@ -193,8 +210,30 @@ export interface ValidationGroup {
   checks: ValidationCheck[];
 }
 
+/** Status of one device assembly. */
+export type DeviceStatus = "ready" | "incomplete" | "error" | "absent";
+
+export interface DeviceValidation {
+  device: 1 | 2 | 3;
+  label: string;
+  status: DeviceStatus;
+  /** Number of mandatory checks that fail. */
+  failed: number;
+  checks: ValidationCheck[];
+}
+
+/** What the workspace is: the full three-device system, a device test or a bench circuit. */
+export type ValidationMode = "system" | "device-test" | "bench";
+
 export interface ValidationReport {
   groups: ValidationGroup[];
   ready: boolean;
   problems: string[];
+  /** Always three entries, in device order, so the UI can show each device. */
+  devices: DeviceValidation[];
+  mode: ValidationMode;
+  /** "SYSTEM READY", "SYSTEM INCOMPLETE", ... */
+  globalStatus: string;
+  /** One sentence that explains the global status. */
+  summary: string;
 }

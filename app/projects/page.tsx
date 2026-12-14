@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, ExternalLink, FolderOpen, Info, Star, Trash2 } from "lucide-react";
-import { BREADBOARD_PROJECTS, BUILT_IN_PROJECTS, CIRCUIT_PROJECTS } from "@/lib/examples";
+import { ALL_PROJECTS, BREADBOARD_PROJECTS, BUILT_IN_PROJECTS, CIRCUIT_PROJECTS } from "@/lib/examples";
 import {
   deleteProject,
   duplicateProject,
@@ -100,7 +100,7 @@ export default function ProjectsPage() {
     openProject(copy);
   };
 
-  const featured = useMemo(() => BUILT_IN_PROJECTS.find((p) => p.featured) ?? BUILT_IN_PROJECTS[3], []);
+  const featured = useMemo(() => ALL_PROJECTS.find((p) => p.featured) ?? ALL_PROJECTS[0], []);
   const others = BUILT_IN_PROJECTS.filter((p) => p.id !== featured.id);
 
   return (

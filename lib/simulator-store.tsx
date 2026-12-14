@@ -72,6 +72,8 @@ export interface WorkspaceState {
   lastSavedAt: number | null;
   /** Show the internal strips and rails of every breadboard. */
   showInternalConnections: boolean;
+  /** 0 = all three devices, 1..3 = one device focused and inspected. */
+  focusDevice: 0 | 1 | 2 | 3;
 }
 
 export type Action =
@@ -91,6 +93,7 @@ export type Action =
   | { type: "internalConnections"; show: boolean }
   | { type: "rotate"; id: string }
   | { type: "setDevice"; id: string; device: 0 | 1 | 2 | 3 }
+  | { type: "focusDevice"; device: 0 | 1 | 2 | 3 }
   | { type: "setProps"; id: string; patch: Record<string, string | number | boolean>; record?: boolean }
   | { type: "deleteSelected" }
   | { type: "startWire"; pin: PinRef | null }
@@ -120,8 +123,9 @@ function toWorkspace(project: Project): Workspace {
     description: project.description,
     components: project.components,
     wires: project.wires,
-    // Older saved projects have no breadboards; migration is a default value.
-    breadboards: project.breadboards ?? [],
+    // Older saved projects have no breadboards and no board device. A board
+    // without a device is a free board, never a shared ground path.
+    breadboards: (project.breadboards ?? []).map((board) => ({ ...board, device: board.device ?? 0 })),
     settings: project.settings,
     dirty: false,
   };
@@ -149,6 +153,7 @@ function initial(): WorkspaceState {
     fullscreen: false,
     bottomTab: "controls",
     showInternalConnections: false,
+    focusDevice: 0,
     dialog: { kind: null },
     logs: [
       {
@@ -359,14 +364,27 @@ function reducer(state: WorkspaceState, action: Action): WorkspaceState {
             : c,
         ),
       });
-    case "setDevice":
-      return withHistory(state, {
-        ...state.workspace,
-        dirty: true,
-        components: state.workspace.components.map((c) =>
-          c.id === action.id ? { ...c, device: action.device } : c,
-        ),
-      });
+    case "setDevice": {
+      const target = state.workspace.components.find((c) => c.id === action.id);
+      // Moving a part to another device is an explicit reassignment: its leads
+      // leave the board of the old device, so it cannot bridge two assemblies.
+      const moved = { ...state.workspace, dirty: true } as Workspace;
+      moved.components = state.workspace.components.map((c) =>
+        c.id === action.id ? { ...c, device: action.device, mount: undefined } : c,
+      );
+      if (!target || target.device === action.device) return withHistory(state, moved);
+      return log(
+        withHistory(state, moved),
+        "info",
+        `${target.name} reassigned to ${action.device === 0 ? "no device" : `Device ${action.device}`}. Its leads left the old board, so insert it again.`,
+      );
+    }
+    case "focusDevice":
+      return {
+        ...state,
+        focusDevice: action.device,
+        camera: { type: "focus", nonce: state.camera.nonce + 1 },
+      };
     case "setProps": {
       const workspace: Workspace = {
         ...state.workspace,

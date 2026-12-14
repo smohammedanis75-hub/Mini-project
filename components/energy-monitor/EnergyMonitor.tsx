@@ -12,10 +12,13 @@ export function EnergyMonitor() {
   const samples = sim.samples.slice(-240);
 
   const harvester = plant.harvester;
-  const efficiency = harvester.present
-    ? rectifierEfficiency(budget.incidentDbm, harvester.thresholdDbm, harvester.maxEfficiency)
-    : 0;
-  const harvestedW = dbmToW(budget.incidentDbm) * efficiency;
+  // Without an incident carrier there is no RF power to rectify, so the
+  // harvester output is exactly zero, not a very small number.
+  const efficiency =
+    harvester.present && sim.carrierPresent
+      ? rectifierEfficiency(budget.incidentDbm, harvester.thresholdDbm, harvester.maxEfficiency)
+      : 0;
+  const harvestedW = sim.carrierPresent ? dbmToW(budget.incidentDbm) * efficiency : 0;
   const controllerW = sim.tagActive ? harvester.controllerCurrentUa * 1e-6 * sim.storageV : 0;
   const switchingW = sim.tagActive ? (plant.bitRateBps * harvester.switchingEnergyPj) / 1e12 : 0;
   const leakageW = harvester.leakageUa * 1e-6 * sim.storageV;
@@ -40,7 +43,17 @@ export function EnergyMonitor() {
         />
       </div>
 
-      {plant.mode === "harvesting" && netW < 0 && (
+      {!sim.carrierPresent && (
+        <div className="flex items-start gap-2 rounded border border-warn/30 bg-warn/5 px-3 py-2 text-[11.5px] text-warn">
+          <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+          <span>
+            No carrier: Device 1 sends no RF, so the tag harvests 0 µW. The storage capacitor now only
+            discharges through its leakage and the controller load.
+          </span>
+        </div>
+      )}
+
+      {plant.mode === "harvesting" && sim.carrierPresent && netW < 0 && (
         <div className="flex items-start gap-2 rounded border border-warn/30 bg-warn/5 px-3 py-2 text-[11.5px] text-warn">
           <TriangleAlert size={14} className="mt-0.5 shrink-0" />
           <span>

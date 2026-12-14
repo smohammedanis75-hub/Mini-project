@@ -5,6 +5,7 @@ import { Pause, Play, RotateCcw, Square, StepForward, Zap } from "lucide-react";
 import { useSimulation } from "@/lib/simulation-context";
 import { useWorkspace } from "@/lib/simulator-store";
 import { formatEnergy, formatPower } from "@/lib/calculations/rf";
+import { rxStatus } from "@/simulation/engine";
 import type { SimSettings } from "@/types/components";
 
 const SPEEDS = [0.5, 1, 2, 5];
@@ -14,13 +15,28 @@ export function SimulationControls() {
   const { state, dispatch } = useWorkspace();
   const settings = state.workspace.settings;
 
+  const rx = rxStatus(sim, plant);
+
   const patch = (value: Partial<SimSettings>) => dispatch({ type: "settings", patch: value });
+
+  // The carrier switch writes the real "enabled" property of the Device 1
+  // transmitter, so switching it off runs the same code path as editing the
+  // part. It is how signal loss is tested during a run.
+  const transmitter = state.workspace.components.find(
+    (c) => c.device === 1 && ["rf-transmitter", "lora-transmitter", "rf-generator"].includes(c.specId),
+  );
+  const carrierOn = transmitter?.props.enabled !== false;
 
   return (
     <div className="space-y-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1">
-          <button className="btn btn-primary" onClick={start} disabled={sim.status === "running"}>
+          <button
+            className="btn btn-primary"
+            onClick={start}
+            disabled={sim.status === "running" || !ready}
+            title={ready ? undefined : "RUN is disabled until every device passes validation"}
+          >
             <Play size={13} /> Run
           </button>
           <button className="btn" onClick={pause} disabled={sim.status !== "running"}>
@@ -64,6 +80,28 @@ export function SimulationControls() {
           </select>
         </div>
 
+        <button
+          className={`btn px-2 py-1 text-[11px] ${
+            carrierOn ? "border-ok/40 text-ok" : "border-err/40 text-err"
+          }`}
+          disabled={!transmitter}
+          title={
+            transmitter
+              ? "Switch the Device 1 carrier on or off through the transmitter's enabled property"
+              : "No transmitter in Device 1"
+          }
+          onClick={() =>
+            transmitter &&
+            dispatch({
+              type: "setProps",
+              id: transmitter.id,
+              patch: { enabled: !carrierOn },
+            })
+          }
+        >
+          {carrierOn ? "Carrier ON" : "Carrier OFF"}
+        </button>
+
         <div className="flex rounded-md border border-line p-0.5">
           {[
             { value: "lowpower" as const, label: "Low power supply" },
@@ -87,11 +125,16 @@ export function SimulationControls() {
           <Metric label="Stored" value={formatEnergy(sim.storageEnergyJ)} tone="harvest" />
           <Metric label="SNR" value={`${budget.snrDb.toFixed(1)} dB`} tone={budget.snrDb > 10 ? "ok" : "warn"} />
           <Metric
+            label="Carrier"
+            value={sim.carrierPresent ? "present" : "none"}
+            tone={sim.carrierPresent ? "ok" : "warn"}
+          />
+          <Metric
             label="Tag"
             value={
               sim.status === "idle" || sim.status === "stopped"
                 ? "idle"
-                : !plant.txEnabled
+                : !sim.carrierPresent
                   ? "no carrier"
                   : sim.tagActive
                     ? "active"
@@ -100,15 +143,22 @@ export function SimulationControls() {
             tone={
               sim.status === "idle" || sim.status === "stopped"
                 ? undefined
-                : !plant.txEnabled
+                : !sim.carrierPresent
                   ? "warn"
                   : sim.tagActive
                     ? "ok"
                     : "err"
             }
           />
+          <Metric
+            label="Receiver"
+            value={rx.label.split(" — ")[0]}
+            tone={rx.tone === "ok" ? "ok" : rx.tone === "err" ? "err" : rx.tone === "warn" ? "warn" : undefined}
+          />
           {!ready && (
-            <span className="chip border-warn/40 text-warn">Validation required</span>
+            <span className="chip border-warn/40 text-warn" title="RUN stays disabled until the whole system passes">
+              Validation required
+            </span>
           )}
         </div>
       </div>

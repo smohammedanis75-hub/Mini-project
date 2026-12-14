@@ -166,13 +166,44 @@ export function Toolbar() {
       </div>
 
       <div className="flex items-center gap-0.5 rounded border border-line/70 p-0.5">
+        {[
+          { id: 0 as const, label: "All", title: "Fit all three boards" },
+          { id: 1 as const, label: "D1", title: "Focus Device 1 — RF transmitter" },
+          { id: 2 as const, label: "D2", title: "Focus Device 2 — backscatter tag" },
+          { id: 3 as const, label: "D3", title: "Focus Device 3 — receiver" },
+        ].map((device) => (
+          <button
+            key={device.id}
+            title={device.title}
+            className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+              state.focusDevice === device.id
+                ? "bg-rf/15 text-rf"
+                : "text-muted hover:text-ink"
+            }`}
+            onClick={() => dispatch({ type: "focusDevice", device: device.id })}
+          >
+            {device.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-0.5 rounded border border-line/70 p-0.5">
         <ToolButton
           label="Add breadboard"
           onClick={() => {
-            const count = state.workspace.breadboards?.length ?? 0;
+            const existing = state.workspace.breadboards ?? [];
+            const nextDevice = ([1, 2, 3] as const).find(
+              (device) => !existing.some((b) => b.device === device),
+            );
+            const device = nextDevice ?? 0;
+            const x = device === 1 ? -9.6 : device === 2 ? 0 : device === 3 ? 9.6 : 0;
             dispatch({
               type: "addBreadboard",
-              board: createBreadboard([0, 0, 1.6 + count * 2.5]),
+              board: createBreadboard(
+                [x, 0, 0.8],
+                device ? `Device ${device} board` : undefined,
+                device,
+              ),
             });
             dispatch({ type: "leftOpen", open: true });
           }}

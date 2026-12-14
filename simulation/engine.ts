@@ -34,8 +34,30 @@ export interface SimEvent {
   t: number;
 }
 
+/**
+ * Receiver state machine. The receiver only leaves a waiting state when the
+ * carrier really exists at the tag and the reflected signal is usable.
+ */
+export type RxState =
+  | "INITIALISING"
+  | "WAITING_FOR_CARRIER"
+  | "CARRIER_DETECTED"
+  | "RECEIVING_MODULATED_SIGNAL"
+  | "SIGNAL_CONDITIONING"
+  | "DECODING"
+  | "DATA_RECEIVED"
+  | "SIGNAL_LOST"
+  | "DECODING_ERROR";
+
 export interface SimState {
   status: SimStatus;
+  rxState: RxState;
+  /** Simulation time when rxState last changed. */
+  rxSince: number;
+  /** True when Device 1 sends a carrier that really reaches the tag. */
+  carrierPresent: boolean;
+  /** True when the tag can change its load with harvested or stored energy. */
+  modulating: boolean;
   time: number;
   bitIndex: number;
   bitAccumulator: number;
@@ -153,9 +175,19 @@ export function createSimState(plant: Plant): SimState {
     directDbm: linkBudget(plant).directDbm,
     signalDbm: linkBudget(plant).signalDbm,
     tagActive: plant.mode === "lowpower",
+    rxState: "INITIALISING",
+    rxSince: 0,
+    carrierPresent: false,
+    modulating: false,
     rng: 0x9e3779b9,
     samples: [],
   };
+}
+
+/** A carrier is present only when Device 1 is enabled and its level is real. */
+export function carrierIsPresent(plant: Plant): boolean {
+  if (!plant.txEnabled) return false;
+  return linkBudget(plant).incidentDbm > SILENT_DBM + 1;
 }
 
 function nextRandom(seed: number): [number, number] {
@@ -176,12 +208,15 @@ export function stepSimulation(
 
   const budget = linkBudget(plant);
   const dt = Math.min(dtSec, 0.25);
+  // No carrier means no incident RF power at the tag, so nothing is harvested.
+  const carrierPresent = carrierIsPresent(plant);
 
   // ---- energy balance ----
-  const efficiency = plant.harvester.present
-    ? rectifierEfficiency(budget.incidentDbm, plant.harvester.thresholdDbm, plant.harvester.maxEfficiency)
-    : 0;
-  const harvestedW = dbmToW(budget.incidentDbm) * efficiency;
+  const efficiency =
+    carrierPresent && plant.harvester.present
+      ? rectifierEfficiency(budget.incidentDbm, plant.harvester.thresholdDbm, plant.harvester.maxEfficiency)
+      : 0;
+  const harvestedW = carrierPresent ? dbmToW(budget.incidentDbm) * efficiency : 0;
 
   const harvesting = plant.mode === "harvesting";
   // A wired assist supply holds the rail, so harvested energy is not the only source.
@@ -227,57 +262,108 @@ export function stepSimulation(
   let event = state.event;
 
   const snrLinear = Math.pow(10, budget.snrDb / 10);
-  const detectable =
-    plant.txEnabled &&
-    tagActive &&
+  const modulating = tagActive && carrierPresent;
+  // A bit can only be decoded from a real reflected signal. There is no
+  // fallback that invents bits: no signal means no data.
+  const signalUsable =
+    carrierPresent &&
+    modulating &&
     plant.receiver.present &&
-    budget.signalDbm > budget.thresholdDbm;
+    budget.signalDbm > budget.thresholdDbm &&
+    budget.snrDb > 0;
+
+  let rxState = state.rxState;
+  let rxSince = state.rxSince;
+  const setRx = (next: RxState) => {
+    if (next === rxState) return;
+    rxState = next;
+    rxSince = state.time + dt;
+  };
+  const receivingStates: RxState[] = [
+    "CARRIER_DETECTED",
+    "RECEIVING_MODULATED_SIGNAL",
+    "SIGNAL_CONDITIONING",
+    "DECODING",
+    "DATA_RECEIVED",
+    "DECODING_ERROR",
+  ];
 
   let iterations = 0;
-  while (accumulator >= 1 && iterations < 400) {
-    iterations += 1;
-    accumulator -= 1;
+  if (!carrierPresent) {
+    // No carrier: the tag harvests nothing and the receiver has nothing to
+    // decode. Any half-received frame is discarded.
+    accumulator = 0;
+    received = "";
+    if (receivingStates.includes(rxState)) setRx("SIGNAL_LOST");
+    else if (rxState === "SIGNAL_LOST" && state.time + dt - rxSince > 30) setRx("WAITING_FOR_CARRIER");
+    else if (rxState === "INITIALISING") setRx("WAITING_FOR_CARRIER");
+  } else if (!modulating) {
+    // Carrier at the tag, but the tag cannot switch its load.
+    accumulator = 0;
+    received = "";
+    setRx("CARRIER_DETECTED");
+  } else if (!plant.receiver.present) {
+    // The receiver chain is not wired, so there is no detector output to decode.
+    accumulator = 0;
+    received = "";
+    setRx("INITIALISING");
+  } else if (!signalUsable) {
+    // Signal present but below the detector threshold: no reliable bits.
+    accumulator = 0;
+    received = "";
+    setRx(budget.signalDbm > budget.thresholdDbm ? "SIGNAL_CONDITIONING" : "DECODING_ERROR");
+  } else {
+    while (accumulator >= 1 && iterations < 400) {
+      iterations += 1;
+      accumulator -= 1;
 
-    const sent = plant.bits[bitIndex % plant.bits.length];
-    const [roll, nextSeed] = nextRandom(rng);
-    rng = nextSeed;
+      const sent = plant.bits[bitIndex % plant.bits.length];
+      const [roll, nextSeed] = nextRandom(rng);
+      rng = nextSeed;
 
-    let got = sent;
-    if (!detectable) {
-      got = roll < 0.5 ? "0" : "1";
-    } else {
       const ber = Math.min(0.5, 0.5 * Math.exp(-Math.max(snrLinear, 0) / 2));
-      if (roll < ber) got = sent === "1" ? "0" : "1";
-    }
+      const got = roll < ber ? (sent === "1" ? "0" : "1") : sent;
 
-    received += got;
-    totalBits += 1;
-    if (got !== sent) errorBits += 1;
-    bitIndex += 1;
+      received += got;
+      totalBits += 1;
+      if (got !== sent) errorBits += 1;
+      bitIndex += 1;
 
-    if (bitIndex >= plant.bits.length) {
-      const frameErrors = received.split("").reduce((acc, b, i) => acc + (b !== plant.bits[i] ? 1 : 0), 0);
-      frames = [
-        { sent: plant.bits, received, errors: frameErrors, t: state.time + dt },
-        ...frames,
-      ].slice(0, 8);
-      event = {
-        level: frameErrors === 0 ? "success" : "warn",
-        message:
-          frameErrors === 0
-            ? `Frame decoded without errors: ${received}`
-            : `Frame decoded with ${frameErrors} bit error(s): ${received}`,
-        t: state.time + dt,
-      };
-      if (!plant.repeat) {
-        status = "complete";
+      if (bitIndex >= plant.bits.length) {
+        const frameErrors = received.split("").reduce((acc, b, i) => acc + (b !== plant.bits[i] ? 1 : 0), 0);
+        frames = [
+          { sent: plant.bits, received, errors: frameErrors, t: state.time + dt },
+          ...frames,
+        ].slice(0, 8);
+        event = {
+          level: frameErrors === 0 ? "success" : "warn",
+          message:
+            frameErrors === 0
+              ? `Frame decoded without errors: ${received}`
+              : `Frame decoded with ${frameErrors} bit error(s): ${received}`,
+          t: state.time + dt,
+        };
+        setRx(frameErrors === 0 ? "DATA_RECEIVED" : "DECODING_ERROR");
+        if (!plant.repeat) {
+          status = "complete";
+          received = "";
+          break;
+        }
+        bitIndex = 0;
         received = "";
-        break;
+      } else {
+        setRx(received.length === 1 ? "RECEIVING_MODULATED_SIGNAL" : "DECODING");
       }
-      bitIndex = 0;
-      received = "";
+      currentBit = sent;
     }
-    currentBit = sent;
+  }
+
+  if (rxState === "SIGNAL_LOST" && state.rxState !== "SIGNAL_LOST") {
+    event = {
+      level: "warn",
+      message: "Signal lost — the carrier stopped, so decoding stopped.",
+      t: state.time + dt,
+    };
   }
 
   const nextBit = plant.bits[bitIndex % plant.bits.length] ?? "0";
@@ -309,6 +395,10 @@ export function stepSimulation(
   return {
     ...state,
     status,
+    rxState,
+    rxSince,
+    carrierPresent,
+    modulating,
     time: state.time + dt,
     bitIndex,
     bitAccumulator: accumulator,
@@ -328,11 +418,56 @@ export function stepSimulation(
     reflectedDbm,
     directDbm: budget.directDbm,
     signalDbm: budget.signalDbm,
-    tagActive: tagActive && plant.txEnabled,
+    tagActive: tagActive && carrierPresent,
     rng,
     samples,
     event,
   };
+}
+
+export interface RxStatus {
+  state: RxState;
+  label: string;
+  detail: string;
+  tone: "ok" | "warn" | "err" | "muted";
+}
+
+/** Plain-language receiver state for the panels. It reads the simulation, not a fixed string. */
+export function rxStatus(state: SimState, plant: Plant): RxStatus {
+  const base = { state: state.rxState };
+  if (!plant.receiver.present) {
+    return { ...base, label: "RECEIVER WAITING", detail: "The receiver chain in Device 3 is not complete.", tone: "warn" };
+  }
+  // Loss of an established link keeps its own state before it falls back to
+  // the idle "no carrier" state, so the operator can see what happened.
+  if (state.rxState === "SIGNAL_LOST") {
+    return { ...base, label: "SIGNAL LOST", detail: "The carrier disappeared. The partial frame was discarded.", tone: "err" };
+  }
+  if (!plant.txEnabled) {
+    return { ...base, label: "NO CARRIER", detail: "Device 1 is disabled or has no RF transmitter.", tone: "warn" };
+  }
+  switch (state.rxState) {
+    case "INITIALISING":
+      return { ...base, label: "RECEIVER WAITING", detail: "Initialising the detector and the decoder.", tone: "muted" };
+    case "WAITING_FOR_CARRIER":
+      return { ...base, label: "WAITING FOR RF", detail: "No incident carrier reaches the tag.", tone: "warn" };
+    case "CARRIER_DETECTED":
+      return plant.mode === "harvesting" && !state.tagActive
+        ? { ...base, label: "INSUFFICIENT HARVESTED ENERGY", detail: "The storage voltage is below the controller threshold, so the tag cannot modulate.", tone: "err" }
+        : { ...base, label: "TAG INACTIVE", detail: "Carrier received, but the tag does not change its load.", tone: "err" };
+    case "RECEIVING_MODULATED_SIGNAL":
+      return { ...base, label: "CARRIER DETECTED — RECEIVING", detail: "The reflected modulation is above the detector threshold.", tone: "ok" };
+    case "SIGNAL_CONDITIONING":
+      return { ...base, label: "SIGNAL CONDITIONING", detail: "The signal is present but too weak to separate the two reflection states.", tone: "warn" };
+    case "DECODING":
+      return { ...base, label: "DECODING", detail: "Collecting the frame from the reflected signal.", tone: "ok" };
+    case "DATA_RECEIVED":
+      return { ...base, label: "DATA RECEIVED", detail: "The last frame decoded without error.", tone: "ok" };
+    case "DECODING_ERROR":
+      return { ...base, label: "DECODING ERROR", detail: "Bits were received, but the frame contains errors.", tone: "err" };
+    default:
+      return { ...base, label: "WAITING FOR RF", detail: "No usable signal.", tone: "muted" };
+  }
 }
 
 export function stepOneBit(state: SimState, plant: Plant): SimState {

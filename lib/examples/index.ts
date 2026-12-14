@@ -211,27 +211,6 @@ export const EXAMPLE_PROJECTS: Project[] = [
     settings({ device2Mode: "lowpower", repeat: true }),
     { previewHint: "Impedance switching" },
   ),
-  makeProject(
-    "ambient-backscatter-three-device",
-    "Three-Device Ambient Backscatter Communication",
-    "The complete project: Device 1 transmits, Device 2 harvests and modulates the reflection, Device 3 detects through the strong direct carrier and decodes 10110010.",
-    "Advanced",
-    {
-      components: [...d1.components, ...d2.components, ...d3.components],
-      wires: [],
-    },
-    settings({
-      device2Mode: "harvesting",
-      storageInitialVoltage: 2.6,
-      bitSequence: "10110010",
-      bitRateBps: 10,
-      repeat: true,
-    }),
-    {
-      featured: true,
-      previewHint: "Device 1 → Device 2 → Device 3",
-    },
-  ),
 ];
 
 // Rebuild wires with correct kinds and merge per-project wire lists.
@@ -590,7 +569,235 @@ function transistorSwitchProject(): Project {
   };
 }
 
-export const BREADBOARD_PROJECTS: Project[] = [ledProject(), rcProject(), backscatterPrototype()];
+/* ------------------------------------------------------------------------- */
+/* Three independent device boards: the full ambient backscatter system       */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * One board per device. The three boards share no wire and no node: each board
+ * carries its own part of the circuit, and the devices talk only through their
+ * antennas.
+ */
+function threeDeviceSystem(): Project {
+  const boards: PlacedBreadboard[] = [
+    { ...createBreadboard([-9.6, 0, 0.8], "Device 1 board", 1), id: "bb-d1" },
+    { ...createBreadboard([0, 0, 0.8], "Device 2 board", 2), id: "bb-d2" },
+    { ...createBreadboard([9.6, 0, 0.8], "Device 3 board", 3), id: "bb-d3" },
+  ];
+  const builds: Record<1 | 2 | 3, BoardBuild> = {
+    1: { board: boards[0], components: [], wires: [] },
+    2: { board: boards[1], components: [], wires: [] },
+    3: { board: boards[2], components: [], wires: [] },
+  };
+
+  /** Wire endpoint: the hole that holds the lead, or the pin itself on the bench. */
+  const end = (build: BoardBuild, component: PlacedComponent, pinId: string): [string, string] => {
+    const hole = component.mount?.holes[pinId];
+    return hole ? [build.board.id, hole] : [component.id, pinId];
+  };
+
+  const join = (
+    build: BoardBuild,
+    a: PlacedComponent,
+    pa: string,
+    b: PlacedComponent,
+    pb: string,
+    colour: string,
+    role: Wire["kind"] = "analog",
+  ) => {
+    const [idA, pinA] = end(build, a, pa);
+    const [idB, pinB] = end(build, b, pb);
+    jumper(build, [idA, pinA], [idB, pinB], colour, role);
+  };
+
+  const toHole = (
+    build: BoardBuild,
+    a: PlacedComponent,
+    pa: string,
+    holeId: string,
+    colour: string,
+    role: Wire["kind"] = "analog",
+  ) => {
+    const [idA, pinA] = end(build, a, pa);
+    jumper(build, [idA, pinA], [build.board.id, holeId], colour, role);
+  };
+
+  const rail = (column: number, sign: "+" | "-", layer: "T" | "B") =>
+    railNear(column, sign, layer);
+
+  /* ------------------------------ DEVICE 1 ------------------------------ */
+  {
+    const build = builds[1];
+    const battery = comp("sys1-bat", "battery", 1, [0, 0, 0], { voltage: 9 });
+    const sw = comp("sys1-sw", "switch", 1, [0, 0, 0], { closed: true });
+    const reg = comp("sys1-reg", "regulator", 1, [0, 0, 0], { outputVoltage: 3.3 });
+    const tx = comp("sys1-tx", "rf-transmitter", 1, [0, 0, 0], {
+      frequencyMHz: 915,
+      powerDbm: 20,
+      mode: "cw",
+      enabled: true,
+    });
+    const ant = comp("sys1-ant", "antenna", 1, [-5.9, 0, -1.7], { gainDbi: 2, centerFreqMHz: 915 });
+    const gnd = comp("sys1-gnd", "ground", 1, [-12.4, 0, 2.6]);
+
+    build.components.push(ant, gnd);
+    for (const [part, anchor] of [
+      [battery, "E5"],
+      [sw, "E18"],
+      [reg, "E32"],
+      [tx, "E46"],
+    ] as [PlacedComponent, string][]) {
+      insertPart(build, part, anchor);
+    }
+
+    // Power chain, short and left to right: supply rail → switch → regulator → transmitter.
+    toHole(build, battery, "POS", rail(5, "+", "T"), RED, "power");
+    toHole(build, sw, "IN", rail(18, "+", "T"), RED, "power");
+    join(build, sw, "OUT", reg, "VIN", RED, "power");
+    join(build, reg, "VOUT", tx, "VCC", RED, "power");
+    toHole(build, battery, "NEG", rail(6, "-", "B"), BLACK, "ground");
+    toHole(build, gnd, "GND", rail(4, "-", "B"), BLACK, "ground");
+    toHole(build, reg, "GND", rail(12, "-", "B"), BLACK, "ground");
+    toHole(build, tx, "GND", rail(20, "-", "B"), BLACK, "ground");
+    join(build, tx, "RF_OUT", ant, "RF", CYAN, "rf");
+  }
+
+  /* ------------------------------ DEVICE 2 ------------------------------ */
+  {
+    const build = builds[2];
+    const ant = comp("sys2-ant", "rx-antenna", 2, [-4.4, 0, -1.7], { gainDbi: 1.5 });
+    const rfIn = comp("sys2-rfin", "rf-input", 2, [0, 0, 0]);
+    const d1d = comp("sys2-d1", "schottky-diode", 2, [0, 0, 0], { vf: 0.15 });
+    const d2d = comp("sys2-d2", "schottky-diode", 2, [0, 0, 0], { vf: 0.15 });
+    const store = comp("sys2-store", "electrolytic", 2, [0, 0, 0], { capacitance: 1e-4, voltageRating: 5.5 });
+    const bleed = comp("sys2-bleed", "resistor", 2, [0, 0, 0], { resistance: 470000 });
+    const load = comp("sys2-load", "resistor", 2, [0, 0, 0], { resistance: 10 });
+    const ctrl = comp("sys2-ctrl", "binary-controller", 2, [0, 0, 0], {
+      sequence: "10110010",
+      bitRateBps: 10,
+      repeat: true,
+      activeCurrentUa: 2,
+      minVoltage: 1.8,
+    });
+    const sw = comp("sys2-sw", "rf-switch", 2, [-1.0, 0, 1.95], { rLow: 10, rHigh: 500 });
+    const buf = comp("sys2-buf", "digital-control", 2, [1.4, 0, 1.95]);
+    const volt = comp("sys2-volt", "voltmeter", 2, [3.2, 0, 1.95]);
+    const gnd = comp("sys2-gnd", "ground", 2, [-3.3, 0, 1.95]);
+
+    build.components.push(ant, sw, buf, volt, gnd);
+    for (const [part, anchor] of [
+      [rfIn, "E6"],
+      [d1d, "E16"],
+      [d2d, "E28"],
+      [store, "F20"],
+      [bleed, "G26"],
+      [load, "H36"],
+      [ctrl, "E44"],
+    ] as [PlacedComponent, string][]) {
+      insertPart(build, part, anchor);
+    }
+
+    // RF front end and rectifier: antenna → RF input → two Schottky diodes → storage.
+    join(build, ant, "RF", rfIn, "IN", CYAN, "rf");
+    join(build, rfIn, "OUT", d1d, "ANODE", CYAN, "rf");
+    join(build, d1d, "CATHODE", d2d, "ANODE", BLUE, "analog");
+    join(build, d2d, "CATHODE", store, "POS", RED, "power");
+    join(build, store, "POS", bleed, "A", BLUE, "analog");
+    join(build, store, "POS", ctrl, "VCC", RED, "power");
+
+    // Backscatter network: the antenna load is switched between 10 Ω and 500 Ω.
+    join(build, ant, "RF", sw, "ANT", CYAN, "rf");
+    join(build, sw, "LOAD", load, "A", CYAN, "rf");
+    join(build, ctrl, "OUT", buf, "IN", GREEN, "digital");
+    join(build, buf, "OUT", sw, "CTRL", GREEN, "digital");
+
+    // Ground distribution over the board's bottom rail.
+    toHole(build, gnd, "GND", rail(5, "-", "B"), BLACK, "ground");
+    toHole(build, rfIn, "GND", rail(8, "-", "B"), BLACK, "ground");
+    toHole(build, store, "NEG", rail(20, "-", "B"), BLACK, "ground");
+    toHole(build, bleed, "B", rail(26, "-", "B"), BLACK, "ground");
+    toHole(build, load, "B", rail(34, "-", "B"), BLACK, "ground");
+    toHole(build, ctrl, "GND", rail(41, "-", "B"), BLACK, "ground");
+    toHole(build, sw, "GND", rail(46, "-", "B"), BLACK, "ground");
+    toHole(build, buf, "GND", rail(50, "-", "B"), BLACK, "ground");
+    join(build, store, "POS", volt, "POS", BLUE, "analog");
+    join(build, volt, "NEG", gnd, "GND", BLACK, "ground");
+  }
+
+  /* ------------------------------ DEVICE 3 ------------------------------ */
+  {
+    const build = builds[3];
+    const ant = comp("sys3-ant", "rx-antenna", 3, [6.4, 0, -1.7], { gainDbi: 2 });
+    const rfIn = comp("sys3-rfin", "rf-input", 3, [0, 0, 0]);
+    const det = comp("sys3-det", "schottky-diode", 3, [0, 0, 0], { vf: 0.15 });
+    const res = comp("sys3-r1", "resistor", 3, [0, 0, 0], { resistance: 100000 });
+    const cap = comp("sys3-c1", "capacitor", 3, [0, 0, 0], { capacitance: 1e-7 });
+    const cond = comp("sys3-cond", "signal-conditioning", 3, [7.4, 0, 2.7], { gainDb: 20, cutoffHz: 200 });
+    const cmp = comp("sys3-cmp", "comparator", 3, [8.9, 0, 2.7], { thresholdMv: 20 });
+    const dec = comp("sys3-dec", "binary-decoder", 3, [10.4, 0, 2.7]);
+    const disp = comp("sys3-disp", "binary-display", 3, [11.9, 0, 2.7]);
+    const supply = comp("sys3-supply", "dc-source", 3, [13.4, 0, 2.9], { voltage: 5 });
+    const gnd = comp("sys3-gnd", "ground", 3, [13.4, 0, 4.1]);
+
+    build.components.push(ant, cond, cmp, dec, disp, supply, gnd);
+    for (const [part, anchor] of [
+      [rfIn, "E6"],
+      [det, "E16"],
+      [res, "G14"],
+      [cap, "F22"],
+    ] as [PlacedComponent, string][]) {
+      insertPart(build, part, anchor);
+    }
+
+    join(build, ant, "RF", rfIn, "IN", CYAN, "rf");
+    join(build, rfIn, "OUT", det, "ANODE", CYAN, "rf");
+    join(build, det, "CATHODE", res, "A", BLUE, "analog");
+    join(build, det, "CATHODE", cap, "A", BLUE, "analog");
+    join(build, det, "CATHODE", cond, "IN", BLUE, "analog");
+    join(build, cond, "OUT", cmp, "IN_P", BLUE, "analog");
+    join(build, cmp, "OUT", dec, "IN", GREEN, "digital");
+    join(build, dec, "DATA", disp, "IN", GREEN, "digital");
+
+    toHole(build, gnd, "GND", rail(5, "-", "B"), BLACK, "ground");
+    toHole(build, rfIn, "GND", rail(8, "-", "B"), BLACK, "ground");
+    toHole(build, res, "B", rail(14, "-", "B"), BLACK, "ground");
+    toHole(build, cap, "B", rail(22, "-", "B"), BLACK, "ground");
+    join(build, cond, "GND", gnd, "GND", BLACK, "ground");
+    join(build, cmp, "GND", gnd, "GND", BLACK, "ground");
+    join(build, dec, "GND", gnd, "GND", BLACK, "ground");
+    join(build, disp, "GND", gnd, "GND", BLACK, "ground");
+    join(build, supply, "NEG", gnd, "GND", BLACK, "ground");
+    join(build, supply, "POS", cmp, "VCC", RED, "power");
+    join(build, supply, "POS", dec, "VCC", RED, "power");
+    join(build, supply, "POS", disp, "VCC", RED, "power");
+  }
+
+  const components = [...builds[1].components, ...builds[2].components, ...builds[3].components];
+  return {
+    id: "ambient-backscatter-three-device",
+    name: "Three-Device Ambient Backscatter Communication",
+    description:
+      "The complete system on three separate breadboards. Board 1: battery, switch, regulator, 915 MHz carrier transmitter and antenna. Board 2: rectifier, storage, controller and RF switch that modulate the reflection. Board 3: detector, RC filter, conditioning, comparator, decoder and display. No wire joins the boards: the devices communicate only by RF.",
+    difficulty: "Advanced",
+    components,
+    wires: [...builds[1].wires, ...builds[2].wires, ...builds[3].wires],
+    breadboards: boards,
+    settings: settings({
+      device2Mode: "harvesting",
+      storageInitialVoltage: 2.6,
+      bitSequence: "10110010",
+      bitRateBps: 10,
+      repeat: true,
+    }),
+    createdAt: 0,
+    updatedAt: 0,
+    example: true,
+    featured: true,
+    previewHint: "Three boards · wireless link",
+  };
+}
+
+export const BREADBOARD_PROJECTS: Project[] = [ledProject(), rcProject(), backscatterPrototype(), threeDeviceSystem()];
 
 export const CIRCUIT_PROJECTS: Project[] = [esp32LedProject(), switchLedProject(), transistorSwitchProject()];
 

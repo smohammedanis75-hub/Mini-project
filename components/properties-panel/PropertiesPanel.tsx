@@ -167,6 +167,34 @@ export function PropertiesPanel() {
           {boardSelected ? "Hide internal connections" : "Show internal connections"}
         </button>
 
+        <div>
+          <span className="section-title">Device assignment</span>
+          <div className="mt-1.5 flex gap-1">
+            {[0, 1, 2, 3].map((device) => (
+              <button
+                key={device}
+                className={`flex-1 rounded border px-2 py-1 text-[11px] ${
+                  board.device === device
+                    ? "border-rf/60 bg-rf/10 text-rf"
+                    : "border-line text-muted hover:text-ink"
+                }`}
+                onClick={() =>
+                  dispatch({
+                    type: "updateBreadboard",
+                    id: board.id,
+                    patch: { device: device as 0 | 1 | 2 | 3 },
+                  })
+                }
+              >
+                {device === 0 ? "None" : `Dev ${device}`}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1 text-[10.5px] leading-snug text-muted">
+            The board&apos;s power and ground rails stay independent from every other board.
+          </p>
+        </div>
+
         <label className="flex cursor-pointer items-center justify-between gap-2 rounded border border-line bg-panel2/40 px-2 py-1.5">
           <span className="text-[11.5px] text-ink">Split power rails</span>
           <input
@@ -397,6 +425,11 @@ export function PropertiesPanel() {
                 </button>
               ))}
             </div>
+            <div className="mt-1.5 rounded border border-line/70 bg-panel2/30 px-2 py-1 text-[10.5px] text-muted">
+              {component.mount
+                ? `On ${boards.find((b) => b.id === component.mount!.breadboardId)?.name ?? "a board"} · ${Object.values(component.mount.holes).join(" / ")}`
+                : "Not inserted in a board. Drop it on a hole to push its leads in."}
+            </div>
           </div>
 
           {spec.fields.length > 0 && (
@@ -571,11 +604,28 @@ export function PropertiesPanel() {
         >
           <div className="flex items-center gap-1.5 font-medium">
             {validation.ready ? <CheckCircle2 size={13} /> : <TriangleAlert size={13} />}
-            {validation.ready
-              ? "Ready to simulate"
-              : state.workspace.components.length === 0
-                ? "No circuit yet"
-                : `${validation.problems.length} issue(s) to fix`}
+            {validation.globalStatus}
+          </div>
+          <p className="mt-1 text-[10.5px] leading-snug text-muted">{validation.summary}</p>
+          <div className="mt-1.5 space-y-1">
+            {validation.devices.map((device) => (
+              <div key={device.device} className="flex items-center justify-between gap-2 text-[10.5px]">
+                <span className="text-muted">Device {device.device}</span>
+                <span
+                  className={
+                    device.status === "ready"
+                      ? "mono text-ok"
+                      : device.status === "error"
+                        ? "mono text-err"
+                        : device.status === "absent"
+                          ? "mono text-muted"
+                          : "mono text-warn"
+                  }
+                >
+                  {device.status === "absent" ? "not present" : device.status}
+                </span>
+              </div>
+            ))}
           </div>
           {!validation.ready && (
             <ul className="mt-1.5 space-y-1 text-[10.5px] leading-snug text-muted">

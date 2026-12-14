@@ -89,7 +89,7 @@ export function ValidationDialog() {
       }
     >
       <div
-        className={`mb-4 rounded border px-3 py-2 text-[12px] ${
+        className={`mb-3 rounded border px-3 py-2 text-[12px] ${
           validation.ready
             ? "border-ok/40 bg-ok/5 text-ok"
             : "border-warn/40 bg-warn/5 text-warn"
@@ -97,15 +97,40 @@ export function ValidationDialog() {
       >
         <div className="flex items-center gap-2 font-semibold">
           {validation.ready ? <Check size={14} /> : <Info size={14} />}
-          {validation.ready ? "READY TO SIMULATE" : `${validation.problems.length} problem(s) must be fixed`}
+          {validation.globalStatus}
         </div>
-        {!validation.ready && (
+        <p className="mt-1 text-[11px] text-muted">{validation.summary}</p>
+        {!validation.ready && validation.problems.length > 0 && (
           <ul className="mt-1.5 space-y-1 text-[11px] text-muted">
-            {validation.problems.map((problem) => (
+            {validation.problems.slice(0, 8).map((problem) => (
               <li key={problem}>· {problem}</li>
             ))}
           </ul>
         )}
+      </div>
+
+      <div className="mb-4 grid gap-1.5 sm:grid-cols-3">
+        {validation.devices.map((device) => {
+          const tone =
+            device.status === "ready"
+              ? "border-ok/40 bg-ok/5 text-ok"
+              : device.status === "error"
+                ? "border-err/40 bg-err/5 text-err"
+                : device.status === "absent"
+                  ? "border-line bg-panel2/40 text-muted"
+                  : "border-warn/40 bg-warn/5 text-warn";
+          return (
+            <div key={device.device} className={`rounded border px-2.5 py-1.5 text-[11px] ${tone}`}>
+              <div className="font-semibold">Device {device.device}</div>
+              <div className="mono text-[10px] uppercase tracking-wide">
+                {device.status === "absent" ? "Not present" : device.status}
+              </div>
+              {device.status !== "ready" && device.status !== "absent" && (
+                <div className="mt-0.5 text-[10px] text-muted">{device.failed} check(s) fail</div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="space-y-4">
