@@ -53,6 +53,31 @@ export const semiconductorSpecs: Spec[] = [
     },
   },
   {
+    id: "zener-diode",
+    name: "Zener Diode",
+    category: "SEMICONDUCTORS",
+    kind: "individual",
+    short: "Voltage-reference diode that clamps above its breakdown voltage.",
+    model: model("diode", [0.42, 0.16, 0.24], "#1b1e24", "#cbd5e1"),
+    pins: [
+      pin("ANODE", "A", "analog", "in", [-0.2, 0.16, 0], "Anode."),
+      pin("CATHODE", "K", "analog", "out", [0.2, 0.16, 0], "Cathode; the banded end."),
+    ],
+    defaults: { vf: 0.7, vz: 5.1, maxCurrent: 0.05 },
+    fields: [
+      { key: "vf", label: "Forward voltage", type: "number", unit: "V", min: 0.3, max: 1.2, step: 0.01 },
+      { key: "vz", label: "Breakdown voltage", type: "number", unit: "V", min: 2, max: 24, step: 0.1 },
+    ],
+    info: {
+      fn: "Conducts forward like a diode and also clamps the reverse voltage at its breakdown value.",
+      specs: ["Vz selectable", "DO-41 package", "Needs a series resistor in a clamp"],
+      connections: "Cathode to the positive side for clamping, anode to ground.",
+      simulation: "Forward conduction is solved. The reverse breakdown knee is not solved yet.",
+      mistakes: ["Using a zener without a series resistor", "Expecting a precise clamp below a few hundred microamps"],
+      learn: "A zener holds a roughly constant voltage, which is why it is used for simple references and protection.",
+    },
+  },
+  {
     id: "led",
     name: "LED",
     category: "SEMICONDUCTORS",

@@ -7,6 +7,9 @@ import { DirectionalAntennaModel, RxAntennaModel, AntennaModel, IsotropicAntenna
 import { CeramicCapModel, DiodeModel, ElectrolyticModel, LedModel, PotModel, ResistorModel, SupercapModel } from "./passives";
 import { BatteryModel, BenchSupplyModel, DipModel, GroundModel, MosfetModel, PanelSwitchModel, TransistorModel } from "./semis";
 import { DisplayModel, GateModel, InstrumentModel, MeterModel, OscillatorCanModel } from "./instruments";
+import { IcDipModel, InductorModel, TactileButtonModel, To220RegulatorModel, ZenerModel } from "./hardware";
+import { assetFor } from "@/lib/assets/component-assets";
+import { GlbAsset } from "./glb";
 
 type ModelProps = Record<string, string | number | boolean>;
 
@@ -40,7 +43,13 @@ export function buildComponentModel(spec: ComponentSpec, pinsActive = false, pro
     case "switch":
       return <PanelSwitchModel size={size} />;
     case "regulator":
-      return <DipModel size={size} label="AMS1117" pins={3} color="#1b2430" accent="#b7c1cc" />;
+      return <To220RegulatorModel size={size} label="AMS1117" />;
+    case "pushbutton":
+      return <TactileButtonModel size={size} accent={accent} pressed={Boolean(props?.pressed)} />;
+    case "inductor":
+      return <InductorModel size={size} accent={color} />;
+    case "zener-diode":
+      return <ZenerModel size={size} accent={accent} />;
 
     // ---- passives ----------------------------------------------------------
     case "resistor":
@@ -72,7 +81,7 @@ export function buildComponentModel(spec: ComponentSpec, pinsActive = false, pro
     case "pmos":
       return <MosfetModel size={size} accent={accent} pnp />;
     case "low-power-mcu":
-      return <DipModel size={size} label="MSP430" pins={14} color={color} accent={accent} />;
+      return <IcDipModel size={size} label="MSP430G2553" pins={20} color={color} accent={accent} />;
 
     // ---- microcontrollers --------------------------------------------------
     case "arduino":
@@ -108,7 +117,7 @@ export function buildComponentModel(spec: ComponentSpec, pinsActive = false, pro
     case "digital-control":
       return <ModuleBoardModel size={size} color="#1c2634" accent={accent} chipLabel="BUF" title="CTRL BUFFER" connector="header" pads={false} />;
     case "rf-switch":
-      return <DipModel size={size} label="PE4259" pins={6} color="#0f172a" accent={accent} />;
+      return <IcDipModel size={size} label="PE4259" pins={6} color="#0f172a" accent={accent} />;
 
     // ---- receiver and digital ---------------------------------------------
     case "comparator":
@@ -183,6 +192,9 @@ export function buildComponentModel(spec: ComponentSpec, pinsActive = false, pro
 
 export function ComponentModel({ spec, ghost = false, ghostColor = "#22d3ee", pinsActive = false, props }: Props) {
   const model = buildComponentModel(spec, pinsActive, props);
-  if (!ghost) return model;
-  return <GhostWrap color={ghostColor}>{model}</GhostWrap>;
+  if (ghost) return <GhostWrap color={ghostColor}>{model}</GhostWrap>;
+  // A shipped GLB asset takes over when the asset manager names one; the
+  // procedural model above is the fallback for every other component.
+  const asset = assetFor(spec.id);
+  return <GlbAsset asset={asset.model} fallback={model} />;
 }

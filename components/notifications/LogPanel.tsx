@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
-import { Trash2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, Trash2, X, XCircle } from "lucide-react";
 import { useWorkspace } from "@/lib/simulator-store";
+import type { LogEntry } from "@/types/components";
 
 const TONE: Record<string, string> = {
   info: "text-muted",
@@ -37,40 +38,102 @@ export function LogPanel() {
   );
 }
 
+/**
+ * Toast stack.
+ *
+ * Rules:
+ *  - one toast per message: a repeated message replaces the old one instead of
+ *    stacking a duplicate;
+ *  - each kind has its own lifetime (errors stay longer);
+ *  - the stack is capped at three so the workbench stays clear;
+ *  - every toast can be closed by hand, and the timer expires it even if the
+ *    user does not touch it.
+ */
+const LIFETIME_MS: Record<LogEntry["level"], number> = {
+  info: 3200,
+  success: 3200,
+  warn: 5200,
+  error: 7000,
+};
+
+const MAX_TOASTS = 3;
+
+interface Toast extends LogEntry {
+  expiresAt: number;
+}
+
+function ToastIcon({ level }: { level: LogEntry["level"] }) {
+  if (level === "success") return <CheckCircle2 size={13} className="text-ok" />;
+  if (level === "warn") return <AlertTriangle size={13} className="text-warn" />;
+  if (level === "error") return <XCircle size={13} className="text-err" />;
+  return <Info size={13} className="text-rf" />;
+}
+
 export function LogToasts() {
   const { state } = useWorkspace();
-  const [visible, setVisible] = React.useState<typeof state.logs>([]);
+  const [toasts, setToasts] = React.useState<Toast[]>([]);
   const lastId = React.useRef<string | null>(null);
+  const mounted = React.useRef(false);
+
+  // The boot log describes the past, so it must not pop up as a toast.
+  React.useEffect(() => {
+    if (mounted.current) return;
+    mounted.current = true;
+    lastId.current = state.logs[state.logs.length - 1]?.id ?? null;
+  }, [state.logs]);
 
   React.useEffect(() => {
     const entry = state.logs[state.logs.length - 1];
     if (!entry || entry.id === lastId.current) return;
     lastId.current = entry.id;
-    setVisible((current) => [...current.slice(-2), entry]);
-    const timer = window.setTimeout(() => {
-      setVisible((current) => current.filter((item) => item.id !== entry.id));
-    }, 4200);
-    return () => window.clearTimeout(timer);
+    setToasts((current) => {
+      const withoutDuplicate = current.filter((item) => item.message !== entry.message);
+      return [...withoutDuplicate, { ...entry, expiresAt: Date.now() + LIFETIME_MS[entry.level] }].slice(-MAX_TOASTS);
+    });
   }, [state.logs]);
 
-  if (visible.length === 0) return null;
+  React.useEffect(() => {
+    if (toasts.length === 0) return;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setToasts((current) => (current.some((item) => item.expiresAt <= now)
+        ? current.filter((item) => item.expiresAt > now)
+        : current));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [toasts.length]);
+
+  if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none absolute bottom-4 right-4 z-[70] flex w-72 flex-col gap-1.5">
-      {visible.map((entry) => (
+    <div className="pointer-events-none absolute bottom-4 right-4 z-[70] flex w-80 flex-col gap-1.5">
+      {toasts.map((entry) => (
         <div
           key={entry.id}
-          className={`animate-fade-in rounded-md border bg-panel/95 px-3 py-2 text-[11.5px] shadow-lg backdrop-blur ${
+          role="status"
+          className={`pointer-events-auto flex items-start gap-2 rounded-md border bg-panel/95 px-2.5 py-2 text-[11.5px] shadow-lg backdrop-blur ${
             entry.level === "error"
-              ? "border-err/50 text-err"
+              ? "border-err/50"
               : entry.level === "warn"
-                ? "border-warn/50 text-warn"
+                ? "border-warn/50"
                 : entry.level === "success"
-                  ? "border-ok/50 text-ok"
-                  : "border-line text-ink"
+                  ? "border-ok/50"
+                  : "border-line"
           }`}
         >
-          {entry.message}
+          <span className="mt-0.5 shrink-0">
+            <ToastIcon level={entry.level} />
+          </span>
+          <span className={`min-w-0 flex-1 leading-snug ${TONE[entry.level] === "text-muted" ? "text-ink" : TONE[entry.level]}`}>
+            {entry.message}
+          </span>
+          <button
+            className="mt-0.5 shrink-0 text-muted hover:text-ink"
+            aria-label="Close notification"
+            onClick={() => setToasts((current) => current.filter((item) => item.id !== entry.id))}
+          >
+            <X size={12} />
+          </button>
         </div>
       ))}
     </div>

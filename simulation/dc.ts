@@ -68,6 +68,8 @@ const CAP_IDS = ["capacitor", "electrolytic", "supercapacitor"];
 const CONTROL_SWITCH_IDS = ["npn", "pnp", "mosfet-n", "pmos"];
 /** Two-terminal modules that pass the signal straight through. */
 const PASS_THROUGH: Record<string, [string, string]> = {
+  // An inductor is a conductor at DC; its reactance is outside the DC solver.
+  inductor: ["A", "B"],
   ammeter: ["IN", "OUT"],
   "rf-input": ["IN", "OUT"],
   "matching-network": ["IN", "OUT"],
@@ -118,6 +120,9 @@ function buildDcNets(
   for (const component of components) {
     if (component.specId === "switch") {
       if (component.props.closed !== false) union(`${component.id}:IN`, `${component.id}:OUT`);
+    }
+    if (component.specId === "pushbutton") {
+      if (component.props.pressed === true) union(`${component.id}:IN`, `${component.id}:OUT`);
       continue;
     }
     const pair = PASS_THROUGH[component.specId];

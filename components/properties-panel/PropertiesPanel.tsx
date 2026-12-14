@@ -19,6 +19,7 @@ import {
 import { formatDbm, formatPower } from "@/lib/calculations/rf";
 import { buildNets, netOf, sameNet } from "@/simulation/nets";
 import { boardPinTable } from "@/lib/board-pins";
+import { PartInfo } from "@/components/parts/PartInfo";
 import type { FieldDef } from "@/types/components";
 
 export function PropertiesPanel() {
@@ -374,6 +375,8 @@ export function PropertiesPanel() {
               </details>
             </div>
           )}
+
+          <PartInfo specId={component.specId} />
 
           <div>
             <span className="section-title">Assigned device</span>

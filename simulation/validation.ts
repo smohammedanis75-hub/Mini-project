@@ -233,11 +233,17 @@ export function validateCircuit(
     );
     const hasReturn = components.some((c) => c.specId === "ground");
     const loop = dc.solved && dc.sourceCurrentMa > 0.01;
+    // A capacitor in the DC path blocks steady current by design, so "no
+    // current" is the correct answer there and must not block the run.
+    const blocksDc = components.some((c) =>
+      ["capacitor", "electrolytic", "supercapacitor"].includes(c.specId),
+    );
     const shorted = dc.supplyCurrentMa > 1500 || dc.shortCircuits.length > 0;
     // An open switch or a low logic output is a deliberate state, not a fault.
     const deliberatelyOpen = components.some(
       (c) =>
         (c.specId === "switch" && c.props.closed === false) ||
+        (c.specId === "pushbutton" && c.props.pressed !== true) ||
         (c.specId === "logic-input" && c.props.value !== true) ||
         (c.specId === "esp32" && c.props.gpioHigh === false) ||
         (c.specId === "arduino" && c.props.d9High === false),
@@ -252,8 +258,10 @@ export function validateCircuit(
           loop,
           loop
             ? `The circuit draws ${dc.sourceCurrentMa.toFixed(1)} mA in total.`
-            : "No current flows. Check the polarity of diodes and the state of switches.",
-          loop || deliberatelyOpen ? "warn" : undefined,
+            : blocksDc
+              ? "No steady current: a capacitor blocks DC. The solver still reports its charging time constant."
+              : "No current flows. Check the polarity of diodes and the state of switches.",
+          loop || deliberatelyOpen || blocksDc ? "warn" : undefined,
         ),
         check(
           "No supply short circuit",

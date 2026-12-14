@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Grid, Line, OrbitControls, Text } from "@react-three/drei";
+import { X } from "lucide-react";
 import * as THREE from "three";
 import { useWorkspace } from "@/lib/simulator-store";
 import { getSpec } from "@/lib/component-registry";
@@ -403,31 +404,66 @@ function HintBar() {
   );
 }
 
+/**
+ * Empty-bench hint.
+ *
+ * It is a hint, not a gate: it disappears as soon as a part is placed, as soon
+ * as placement or wiring starts, and when the user dismisses it. The card never
+ * covers the bench centre where the first part is dropped.
+ */
 function EmptyState() {
   const { state, dispatch } = useWorkspace();
-  if (state.workspace.components.length > 0) return null;
+  const [dismissed, setDismissed] = React.useState(false);
+
+  const empty =
+    state.workspace.components.length === 0 && (state.workspace.breadboards?.length ?? 0) === 0;
+  const busy = Boolean(state.pendingSpecId) || Boolean(state.wireStart);
+
+  React.useEffect(() => {
+    if (!empty) setDismissed(false);
+  }, [empty]);
+
+  if (!empty || busy || dismissed) return null;
+
   return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-      <div className="pointer-events-auto max-w-sm rounded-lg border border-line bg-panel/90 p-5 text-center shadow-panel backdrop-blur">
-        <div className="text-sm font-semibold text-ink">Empty workbench</div>
-        <p className="mt-1 text-[12px] leading-relaxed text-muted">
-          Pick a component from the library, or load the complete three-device project to see the
-          backscatter link end to end.
-        </p>
-        <div className="mt-4 flex justify-center gap-2">
-          <button
-            className="btn btn-primary"
-            onClick={() => {
-              const project = BUILT_IN_PROJECTS.find((p) => p.featured) ?? BUILT_IN_PROJECTS[0];
-              dispatch({ type: "load", project });
-            }}
-          >
-            Load three-device demo
-          </button>
-          <button className="btn" onClick={() => dispatch({ type: "leftOpen", open: true })}>
-            Component library
-          </button>
+    <div className="pointer-events-none absolute inset-x-0 top-3 flex justify-center px-3">
+      <div className="pointer-events-auto flex max-w-md items-start gap-3 rounded-lg border border-line bg-panel/95 px-3.5 py-2.5 shadow-panel backdrop-blur">
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-semibold text-ink">Empty workbench</div>
+          <p className="mt-0.5 text-[11px] leading-snug text-muted">
+            Pick a part from the library and click the bench to place it, or load the three-device
+            backscatter project.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              className="btn btn-primary text-[11px]"
+              onClick={() => {
+                dispatch({ type: "leftOpen", open: true });
+                dispatch({ type: "bottomOpen", open: false });
+                setDismissed(true);
+              }}
+            >
+              Open component library
+            </button>
+            <button
+              className="btn text-[11px]"
+              onClick={() => {
+                const project = BUILT_IN_PROJECTS.find((p) => p.featured) ?? BUILT_IN_PROJECTS[0];
+                dispatch({ type: "load", project });
+              }}
+            >
+              Load three-device demo
+            </button>
+          </div>
         </div>
+        <button
+          className="shrink-0 rounded p-0.5 text-muted hover:text-ink"
+          aria-label="Dismiss empty workbench hint"
+          title="Dismiss"
+          onClick={() => setDismissed(true)}
+        >
+          <X size={13} />
+        </button>
       </div>
     </div>
   );
